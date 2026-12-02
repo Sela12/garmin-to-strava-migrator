@@ -9,7 +9,6 @@ from tqdm.asyncio import tqdm
 
 from .auth import StravaAuth
 from .config import AppConfig
-from .history import UploadHistory
 from .limiter import AsyncRateLimiter
 from .poller import UploadPoller
 from .token_store import FileTokenStore
@@ -18,7 +17,6 @@ from .utils import parse_retry_after
 logger = logging.getLogger(__name__)
 
 UploadStats = dict[str, int]
-ProcessedEntry = dict[str, Any]
 
 
 class AsyncStravaUploader:
@@ -32,7 +30,6 @@ class AsyncStravaUploader:
         config: AppConfig,
         auth: StravaAuth | None = None,
         limiter: AsyncRateLimiter | None = None,
-        history: UploadHistory | None = None,
     ) -> None:
         self.config = config
         self.auth = auth or StravaAuth(
@@ -42,9 +39,7 @@ class AsyncStravaUploader:
             token_store=FileTokenStore(config.token_file or Path.cwd() / ".strava_tokens.json"),
         )
         self.limiter = limiter or AsyncRateLimiter()
-        self.history = history or UploadHistory()
         self.upload_stats: UploadStats = {"total": 0, "success": 0, "duplicate": 0, "failed": 0, "retries": 0}
-        self.processed: list[ProcessedEntry] = []
         self._pbar: tqdm | None = None
         self._poller: UploadPoller | None = None
 
@@ -66,20 +61,6 @@ class AsyncStravaUploader:
         except Exception:
             logger.debug(f"Could not move {fit_path} to _failed (likely already processed)")
 
-    def _record_result(
-        self,
-        fit_path: Path,
-        outcome: str,
-        upload_id: Any,
-        activity_id: Any,
-        reason: str | None = None,
-    ) -> None:
-        """Append one processed-file entry for the after-action report."""
-        entry: ProcessedEntry = {"file": str(fit_path), "status": outcome, "upload_id": upload_id, "activity_id": activity_id}
-        if reason is not None:
-            entry["reason"] = reason
-        self.processed.append(entry)
-
     def _delete_file(self, fit_path: Path, ok_label: str, err_label: str = "") -> None:
         """Delete a processed file; it may already be gone."""
         try:
@@ -98,18 +79,15 @@ class AsyncStravaUploader:
         if activity_id:
             self.upload_stats["success"] += 1
             logger.info(f"✓ Upload successful: {fit_path.name} → activity_id={activity_id}, upload_id={upload_id}")
-            self._record_result(fit_path, "created", upload_id, activity_id)
             self._delete_file(fit_path, "uploaded")
         elif "duplicate" in str(status).lower():
             self.upload_stats["duplicate"] += 1
             logger.info(f"⊗ Duplicate detected: {fit_path.name} (upload_id={upload_id})")
-            self._record_result(fit_path, "duplicate", upload_id, activity_id)
             self._delete_file(fit_path, "duplicate", "duplicate ")
         else:
             # Log all failure statuses to file only (not terminal)
             logger.info(f"✗ Upload failed: {fit_path.name} | Status: {status} | upload_id={upload_id}")
             self.upload_stats["failed"] += 1
-            self._record_result(fit_path, "failed", upload_id, activity_id, reason=str(status))
             await self._move_to_failed(fit_path)
 
     async def _handle_upload_response(self, response: dict[str, Any], fit_path: Path) -> bool:
@@ -259,7 +237,7 @@ class AsyncStravaUploader:
         self._print_summary()
 
     def _print_summary(self) -> None:
-        """Print a summary of the upload session and append it to the history file."""
+        """Print a summary of the upload session."""
         print("\n--- Upload Report ---")
         print(f"  Total files to process: {self.upload_stats['total']}")
         print(f"  Successfully uploaded: {self.upload_stats['success']}")
@@ -268,8 +246,6 @@ class AsyncStravaUploader:
         if self.upload_stats["retries"] > 0:
             print(f"  Files re-queued due to rate limits: {self.upload_stats['retries']}")
         print("---------------------\n")
-
-        self.history.append_report(self.upload_stats, self.processed)
 
     def run(self, max_concurrent: int = 5) -> None:
         """Run the uploader synchronously with configurable concurrency."""

@@ -1,8 +1,8 @@
 """Pre-sweep: move non-activity FIT files to _junk so they don't burn upload quota.
 
-Heuristics: ``file_id.type`` containing "activity" is kept (unless the
-session sport is "training"), other types move to ``_junk``, and files that
-fail to parse are kept (safer).
+Heuristics: ``file_id.type`` containing "activity" is kept (unless the session
+sport is "training" with no distance), other types move to ``_junk``, and
+files that fail to parse are kept (safer).
 """
 import logging
 from pathlib import Path
@@ -13,41 +13,27 @@ from tqdm import tqdm
 logger = logging.getLogger(__name__)
 
 
-def _inspect_fit(path: Path) -> tuple[str, str]:
-    """Return (action, reason): action is 'move', 'keep' or 'error'."""
-    try:
-        fit = FitFile(str(path))
-        file_ids = list(fit.get_messages("file_id"))
-        if not file_ids:
-            return "keep", "no_file_id"
+def _junk_reason(path: Path) -> str | None:
+    """Return why this file is junk (and should be moved), or None to keep it."""
+    fit = FitFile(str(path))
+    file_ids = list(fit.get_messages("file_id"))
+    if not file_ids:
+        return None
 
-        try:
-            ftype = file_ids[0].get_value("type")
-        except Exception:
-            ftype = None
-        if ftype is None:
-            return "keep", "no_type"
-        ftype_str = str(ftype).lower()
+    ftype = file_ids[0].get_value("type")
+    if ftype is None:
+        return None
+    ftype_str = str(ftype).lower()
+    if "activity" not in ftype_str:
+        return ftype_str
 
-        if "activity" not in ftype_str:
-            return "move", ftype_str
-
-        try:
-            sessions = list(fit.get_messages("session"))
-            if sessions:
-                sport = sessions[0].get_value("sport")
-                distance = sessions[0].get_value("total_distance")
-                sport_str = str(sport).lower() if sport else ""
-                if sport_str == "training" or (distance is None and "training" in sport_str):
-                    return "move", f"training_activity:{sport_str}"
-        except Exception:
-            pass
-        return "keep", ftype_str
-
-    except FitParseError as e:
-        return "error", f"fitparse:{e}"
-    except Exception as e:
-        return "error", str(e)
+    sessions = list(fit.get_messages("session"))
+    if sessions:
+        sport = str(sessions[0].get_value("sport") or "").lower()
+        distance = sessions[0].get_value("total_distance")
+        if sport == "training" or (distance is None and "training" in sport):
+            return f"training_activity:{sport}"
+    return None
 
 
 def pre_sweep_move_junk(fit_folder: Path) -> dict[str, int]:
@@ -71,24 +57,31 @@ def pre_sweep_move_junk(fit_folder: Path) -> dict[str, int]:
         if not fit_path.exists():
             continue  # moved by system/antivirus mid-scan
 
-        action, reason = _inspect_fit(fit_path)
         inspected += 1
-
-        if action == "move":
-            try:
-                fit_path.replace(junk_dir / fit_path.name)
-                moved += 1
-                logger.info(f"Moved to _junk: {fit_path.name} (type: {reason})")
-            except FileNotFoundError:
-                logger.debug(f"File disappeared during move: {fit_path.name}")
-            except Exception as e:
-                logger.warning(f"Could not move {fit_path.name} to _junk: {e}")
-                errors += 1
-        elif action == "error":
-            logger.warning(f"Could not inspect {fit_path.name}: {reason}")
+        try:
+            reason = _junk_reason(fit_path)
+        except FitParseError as e:
+            logger.warning(f"Could not inspect {fit_path.name}: fitparse:{e}")
             errors += 1
-        else:
-            logger.debug(f"Keeping activity: {fit_path.name} (type: {reason})")
+            continue
+        except Exception as e:
+            logger.warning(f"Could not inspect {fit_path.name}: {e}")
+            errors += 1
+            continue
+
+        if reason is None:
+            logger.debug(f"Keeping activity: {fit_path.name}")
+            continue
+
+        try:
+            fit_path.replace(junk_dir / fit_path.name)
+            moved += 1
+            logger.info(f"Moved to _junk: {fit_path.name} (type: {reason})")
+        except FileNotFoundError:
+            logger.debug(f"File disappeared during move: {fit_path.name}")
+        except Exception as e:
+            logger.warning(f"Could not move {fit_path.name} to _junk: {e}")
+            errors += 1
 
     logger.info(f"Pre-sweep complete: inspected={inspected}, moved_to_junk={moved}, errors={errors}")
     return {"inspected": inspected, "moved": moved, "errors": errors}
