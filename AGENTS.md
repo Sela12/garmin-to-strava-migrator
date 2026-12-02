@@ -10,15 +10,16 @@ migrates files sitting in a folder, it is not a live sync.
 2. Pre-sweep (`cleaner.py`): every `.fit` in the folder root is parsed with
    fitparse; non-activity FITs (device logs, monitoring) and distance-less
    "training" sessions are deleted. Parse failures are kept.
-3. Upload (`uploader.py`) in waves of 25: files in a wave are POSTed
+3. Upload (`uploader.py`) in waves of 100: files in a wave are POSTed
    back-to-back to `https://www.strava.com/api/v3/uploads` (Strava
    processes them in parallel server-side); `429` -> sleep `Retry-After`
    and retry the same file; `409` -> duplicate, file deleted.
-4. The wave is then polled (`GET /uploads/{id}`, one pass per 2s) until
-   every upload resolves: success or duplicate -> local file deleted;
-   error or >40 poll attempts -> file moved to `_failed`. Only then does
-   the next wave start. Waves (~25 POSTs + ~75 GETs) fit Strava's 15-min
-   quota window (default 200 overall / 100 read requests).
+4. Each upload is polled (`GET /uploads/{id}`) first ~20s after its POST,
+   then at growing intervals (x1.5, cap 90s) until every upload resolves:
+   success or duplicate -> local file deleted; error or >40 poll attempts
+   -> file moved to `_failed`. Only then does the next wave start. GETs
+   are the scarce quota (100 / 15 min, 1,000 / day vs 200 / 2,000 overall),
+   which is why polling backs off and waves are sized at 100.
 5. A summary prints at the end. Everything is also in `strava_upload.log`.
 
 Auth: the `AUTH_CODE` is a one-time OAuth code. It is exchanged once; tokens

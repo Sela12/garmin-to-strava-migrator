@@ -1,7 +1,8 @@
 """Uploads FIT files in waves: POST a batch back-to-back, then poll the
-batch until it drains. Throughput is bounded by Strava's quota (default
-200 overall / 100 read requests per 15 min); waves overlap Strava's
-server-side processing with the next uploads without async machinery.
+batch until it drains. Throughput is bounded by Strava's quota, and the
+scarce part of it is status GETs (default 100 per 15 min / 1,000 per day;
+POSTs only count toward the 200/2,000 overall budget) — so waves are sized
+at 100 and each upload is polled sparingly with growing backoff.
 """
 import logging
 import time
@@ -27,10 +28,12 @@ class StravaUploader:
     UPLOAD_URL = "https://www.strava.com/api/v3/uploads"
     UPLOAD_STATUS_URL = "https://www.strava.com/api/v3/uploads/{upload_id}"
     REQUEST_TIMEOUT = 60
-    POLL_INTERVAL = 2.0
     DEFAULT_429_WAIT = 60.0
-    WAVE_SIZE = 25  # ~25 POSTs + ~75 status GETs fit one 15-min quota window
-    MAX_POLL_ATTEMPTS = 40  # per upload (~10 min of polling) before giving up
+    WAVE_SIZE = 100  # POSTs claim the POST share of a 15-min window; poll 429s self-pace the read side
+    POLL_FIRST_WAIT = 20.0  # first status check this long after POST
+    POLL_BACKOFF_FACTOR = 1.5
+    POLL_INTERVAL_CAP = 90.0
+    MAX_POLL_ATTEMPTS = 40  # per upload before giving up
 
     def __init__(self, config: AppConfig, auth: StravaAuth | None = None) -> None:
         self.config = config
@@ -119,10 +122,25 @@ class StravaUploader:
             time.sleep(retry_after if retry_after is not None else self.DEFAULT_429_WAIT)
 
     def _resolve_wave(self, pending: dict[int, Path], bar: tqdm) -> None:
-        """Poll every upload in the wave once per pass until all have resolved."""
+        """Poll each upload only when its backing-off due time arrives.
+
+        Status GETs are the scarce quota (default 100 per 15 min, 1,000 per
+        day, vs 200/2,000 overall), so an upload is first checked ~20s after
+        POST — by then most are already processed — and then at growing
+        intervals instead of every couple of seconds.
+        """
         attempts: dict[int, int] = {}
+        backoff = {uid: self.POLL_FIRST_WAIT for uid in pending}
+        next_due = {uid: time.monotonic() + wait for uid, wait in backoff.items()}
         while pending:
-            for upload_id, fit_path in list(pending.items()):
+            now = time.monotonic()
+            due = [uid for uid, when in next_due.items() if when <= now]
+            if not due:
+                time.sleep(max(min(next_due.values()) - now, 0))
+                continue
+
+            for upload_id in due:
+                fit_path = pending[upload_id]
                 try:
                     response = requests.get(
                         self.UPLOAD_STATUS_URL.format(upload_id=upload_id),
@@ -131,14 +149,18 @@ class StravaUploader:
                     )
                 except requests.RequestException as e:
                     logger.warning(f"Poll for upload {upload_id} failed: {e}")
+                    next_due[upload_id] = time.monotonic() + backoff[upload_id]
                     continue
 
                 if response.status_code == 429:
                     retry_after = parse_retry_after(dict(response.headers))
                     wait = retry_after if retry_after is not None else self.DEFAULT_429_WAIT
-                    logger.warning(f"Poll: 429, sleeping {wait} seconds before resuming the pass")
+                    logger.warning(f"Poll: 429, sleeping {wait} seconds before resuming")
                     time.sleep(wait)
-                    break  # quota-tight: restart this pass from the top
+                    restart = time.monotonic() + self.POLL_FIRST_WAIT
+                    for uid in next_due:
+                        next_due[uid] = restart
+                    break
                 if response.status_code >= 400:
                     logger.warning(f"Poll for upload {upload_id} got HTTP {response.status_code}")
                 else:
@@ -147,6 +169,7 @@ class StravaUploader:
                     if data.get("activity_id") or "error" in data or "duplicate" in status_text:
                         self._finish(fit_path, data)
                         del pending[upload_id]
+                        next_due.pop(upload_id, None)
                         bar.update(1)
                         continue
                     logger.debug(f"Still processing {fit_path.name}: status={status_text}")
@@ -155,10 +178,12 @@ class StravaUploader:
                 if attempts[upload_id] >= self.MAX_POLL_ATTEMPTS:
                     logger.error(f"Gave up polling {fit_path.name} after {attempts[upload_id]} attempts")
                     del pending[upload_id]
+                    next_due.pop(upload_id, None)
                     self._record_failure(fit_path)
                     bar.update(1)
-            if pending:
-                time.sleep(self.POLL_INTERVAL)
+                    continue
+                backoff[upload_id] = min(backoff[upload_id] * self.POLL_BACKOFF_FACTOR, self.POLL_INTERVAL_CAP)
+                next_due[upload_id] = time.monotonic() + backoff[upload_id]
 
     def _finish(self, fit_path: Path, final_status: dict[str, Any]) -> None:
         """Apply the final outcome of an upload to the local file."""
