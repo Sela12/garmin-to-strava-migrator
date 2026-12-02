@@ -12,8 +12,12 @@ migrates files sitting in a folder, it is not a live sync.
    "training" sessions are deleted. Parse failures are kept.
 3. Upload (`uploader.py`) in waves of 100: files in a wave are POSTed
    back-to-back to `https://www.strava.com/api/v3/uploads` (Strava
-   processes them in parallel server-side); `429` -> sleep `Retry-After`
-   and retry the same file; `409` -> duplicate, file deleted.
+   processes them in parallel server-side); `429` -> sleep (Retry-After if
+   present, else to the next :00/:15/:30/:45 quota boundary) and retry the
+   same file; `409` -> duplicate, file deleted. Quota budgets are tracked
+   from the X-RateLimit-* / X-ReadRateLimit-* headers on every response;
+   a spent window means sleeping to its reset, never blind retries (429s
+   still count toward the daily limits).
 4. Each upload is polled (`GET /uploads/{id}`) first ~20s after its POST,
    then at growing intervals (x1.5, cap 90s) until every upload resolves:
    success or duplicate -> local file deleted; error or >40 poll attempts

@@ -1,8 +1,10 @@
 """Uploads FIT files in waves: POST a batch back-to-back, then poll the
 batch until it drains. Throughput is bounded by Strava's quota, and the
 scarce part of it is status GETs (default 100 per 15 min / 1,000 per day;
-POSTs only count toward the 200/2,000 overall budget) — so waves are sized
-at 100 and each upload is polled sparingly with growing backoff.
+POSTs only count toward the 200/2,000 overall budget). The real budgets are
+read from Strava's X-RateLimit-* headers on every response; when a window
+is spent the uploader sleeps to the next :00/:15/:30/:45 reset instead of
+burning 429s, and each upload is polled sparingly with growing backoff.
 """
 import logging
 import time
@@ -15,7 +17,7 @@ from tqdm import tqdm
 from .auth import StravaAuth
 from .config import AppConfig
 from .token_store import FileTokenStore
-from .utils import parse_retry_after
+from .utils import parse_quota, parse_retry_after, seconds_to_rate_limit_reset
 
 logger = logging.getLogger(__name__)
 
@@ -28,8 +30,7 @@ class StravaUploader:
     UPLOAD_URL = "https://www.strava.com/api/v3/uploads"
     UPLOAD_STATUS_URL = "https://www.strava.com/api/v3/uploads/{upload_id}"
     REQUEST_TIMEOUT = 60
-    DEFAULT_429_WAIT = 60.0
-    WAVE_SIZE = 100  # POSTs claim the POST share of a 15-min window; poll 429s self-pace the read side
+    WAVE_SIZE = 100  # POSTs claim the POST share of a 15-min window
     POLL_FIRST_WAIT = 20.0  # first status check this long after POST
     POLL_BACKOFF_FACTOR = 1.5
     POLL_INTERVAL_CAP = 90.0
@@ -44,6 +45,9 @@ class StravaUploader:
             token_store=FileTokenStore(config.token_file or Path.cwd() / ".strava_tokens.json"),
         )
         self.upload_stats: UploadStats = {"total": 0, "success": 0, "duplicate": 0, "failed": 0, "retries": 0}
+        # Remaining 15-minute budgets as last reported by Strava's headers.
+        self.overall_left: int | None = None
+        self.read_left: int | None = None
 
     def run(self) -> None:
         """Upload every FIT file in the folder in waves, draining each wave before the next."""
@@ -74,6 +78,32 @@ class StravaUploader:
 
         self._print_summary()
 
+    def _track_quota(self, response: requests.Response) -> None:
+        """Remember the 15-minute budgets left, as reported in response headers."""
+        overall_left, read_left = parse_quota(response.headers)
+        if overall_left is not None:
+            self.overall_left = overall_left
+        if read_left is not None:
+            self.read_left = read_left
+
+    def _wait_for_quota(self, need_read: bool) -> None:
+        """If the current 15-min window is spent, sleep to the next boundary.
+
+        Requests fired into a spent window only produce 429s that still count
+        toward the daily limit, so the only useful wait is to the clock reset
+        at :00/:15/:30/:45. After waking, budgets are unknown until the next
+        response's headers refresh them.
+        """
+        spent = (self.overall_left is not None and self.overall_left <= 0) or (
+            need_read and self.read_left is not None and self.read_left <= 0
+        )
+        if spent:
+            wait = seconds_to_rate_limit_reset()
+            logger.warning(f"15-minute quota spent; sleeping {wait:.0f}s to the next reset")
+            time.sleep(wait)
+            self.overall_left = None
+            self.read_left = None
+
     def _upload_single(self, fit_path: Path) -> int | None:
         """POST one file; wait and retry the same file whenever Strava answers 429.
         Returns the upload id when accepted, None when the outcome is already recorded."""
@@ -81,6 +111,7 @@ class StravaUploader:
             if not fit_path.exists():
                 logger.info(f"File disappeared before upload: {fit_path.name}")
                 return None
+            self._wait_for_quota(need_read=False)
 
             try:
                 token = self.auth.ensure_token()
@@ -99,6 +130,7 @@ class StravaUploader:
                 return None
 
             logger.info(f"← Response for {fit_path.name}: HTTP {response.status_code}")
+            self._track_quota(response)
 
             if response.status_code in (200, 201):
                 upload_id = response.json().get("id")
@@ -117,9 +149,12 @@ class StravaUploader:
                 return None
 
             retry_after = parse_retry_after(dict(response.headers))
-            logger.info(f"⚠ Rate limit 429 for {fit_path.name} | Retry-After: {retry_after if retry_after is not None else 'not specified'}")
+            # Strava does not document Retry-After; windows reset on the clock,
+            # so without it the right wait is to the next :00/:15/:30/:45.
+            wait = retry_after if retry_after is not None else seconds_to_rate_limit_reset()
+            logger.info(f"⚠ Rate limit 429 for {fit_path.name}; waiting {wait:.0f}s for quota")
             self.upload_stats["retries"] += 1
-            time.sleep(retry_after if retry_after is not None else self.DEFAULT_429_WAIT)
+            time.sleep(wait)
 
     def _resolve_wave(self, pending: dict[int, Path], bar: tqdm) -> None:
         """Poll each upload only when its backing-off due time arrives.
@@ -133,6 +168,7 @@ class StravaUploader:
         backoff = {uid: self.POLL_FIRST_WAIT for uid in pending}
         next_due = {uid: time.monotonic() + wait for uid, wait in backoff.items()}
         while pending:
+            self._wait_for_quota(need_read=True)
             now = time.monotonic()
             due = [uid for uid, when in next_due.items() if when <= now]
             if not due:
@@ -152,11 +188,15 @@ class StravaUploader:
                     next_due[upload_id] = time.monotonic() + backoff[upload_id]
                     continue
 
+                self._track_quota(response)
+
                 if response.status_code == 429:
                     retry_after = parse_retry_after(dict(response.headers))
-                    wait = retry_after if retry_after is not None else self.DEFAULT_429_WAIT
-                    logger.warning(f"Poll: 429, sleeping {wait} seconds before resuming")
+                    wait = retry_after if retry_after is not None else seconds_to_rate_limit_reset()
+                    logger.warning(f"Poll: 429, sleeping {wait:.0f}s for quota")
                     time.sleep(wait)
+                    self.overall_left = None
+                    self.read_left = None
                     restart = time.monotonic() + self.POLL_FIRST_WAIT
                     for uid in next_due:
                         next_due[uid] = restart

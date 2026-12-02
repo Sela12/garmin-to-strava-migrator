@@ -174,7 +174,7 @@ This section explains how the uploader works internally, for developers interest
 Files are uploaded in waves of 100 — POST a batch back-to-back, then poll the batch until it drains. Status GETs are the scarce quota (default 100 per 15 min / 1,000 per day; POSTs only draw on the 200 / 2,000 overall budget), so each upload is first checked ~20s after POST and then with growing backoff:
 
 1. **Per file (POST phase)**: multipart form with `data_type=fit` to Strava's upload endpoint
-   - `201` → accepted, added to the wave; `409` → duplicate (file deleted); `429` → sleep `Retry-After` seconds and retry the same file
+   - `201` → accepted, added to the wave; `409` → duplicate (file deleted); `429` → sleep to the next 15-minute quota boundary and retry the same file (budgets tracked live from Strava's rate-limit headers)
 2. **Poll phase**: `GET /uploads/{id}` first ~20s after POST, then at growing intervals (x1.5, capped at 90s) until Strava reports `activity_id`, duplicate, or error (gives up after 40 attempts)
 3. **Outcome**: success/duplicate → local file deleted; failure → file moved to `_failed`
 
