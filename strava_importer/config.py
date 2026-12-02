@@ -6,17 +6,17 @@ running the uploader.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from os import getenv
 from pathlib import Path
 
 from dotenv import load_dotenv
 
-DEFAULT_MAX_CONCURRENT = 5
+from .exceptions import ConfigError
 
-
-class ConfigError(ValueError):
-    """Raised when required environment configuration is missing."""
+# Dataclass fields whose value comes from an environment variable named
+# after the field itself, uppercased (client_id -> CLIENT_ID, etc.).
+ENV_FIELD_NAMES = ("client_id", "client_secret", "auth_code", "fit_folder")
 
 
 @dataclass
@@ -43,11 +43,14 @@ class AppConfig:
     auth_code: str
     fit_folder: Path
     token_file: Path | None = None
-    max_concurrent: int = DEFAULT_MAX_CONCURRENT
+    max_concurrent: int = 5
 
     @classmethod
     def from_env(cls) -> AppConfig:
         """Build the configuration from environment variables (and `.env`).
+
+        Environment variable names are derived dynamically from the
+        dataclass field names (uppercased).
 
         Raises
         ------
@@ -58,22 +61,23 @@ class AppConfig:
         """
         load_dotenv(encoding="utf-8")
 
-        client_id = getenv("CLIENT_ID")
-        client_secret = getenv("CLIENT_SECRET")
-        auth_code = getenv("AUTH_CODE")
-        fit_folder = getenv("FIT_FOLDER")
+        env_values = {
+            field.name: getenv(field.name.upper())
+            for field in fields(cls)
+            if field.name in ENV_FIELD_NAMES
+        }
 
-        if not client_id or not client_secret or not auth_code:
+        if not (env_values["client_id"] and env_values["client_secret"] and env_values["auth_code"]):
             raise ConfigError(
                 "Missing Strava credentials. Please set CLIENT_ID, CLIENT_SECRET and AUTH_CODE in your environment or .env file."
             )
-        if not fit_folder:
+        if not env_values["fit_folder"]:
             raise ConfigError("Missing FIT_FOLDER in environment or .env. Please set FIT_FOLDER to your FIT files folder.")
 
         return cls(
-            client_id=client_id,
-            client_secret = client_secret,
-            auth_code=auth_code,
-            fit_folder=Path(fit_folder),
-            max_concurrent=int(getenv("MAX_CONCURRENT", str(DEFAULT_MAX_CONCURRENT))),
+            client_id=env_values["client_id"],
+            client_secret = env_values["client_secret"],
+            auth_code=env_values["auth_code"],
+            fit_folder=Path(env_values["fit_folder"]),
+            max_concurrent=int(getenv("MAX_CONCURRENT", "5")),
         )

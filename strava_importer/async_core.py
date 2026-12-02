@@ -112,11 +112,11 @@ class AsyncStravaUploader:
             self._record_result(fit_path, "failed", upload_id, activity_id, reason=str(status))
             await self._move_to_failed(fit_path)
 
-    async def _handle_upload_response(self, resp_obj: dict[str, Any], fit_path: Path) -> bool:
+    async def _handle_upload_response(self, response: dict[str, Any], fit_path: Path) -> bool:
         """Handle the response from the initial upload POST. Returns True if retry is needed."""
-        status_code = resp_obj.get("status_code")
-        headers = resp_obj.get("headers", {})
-        body = resp_obj.get("body", {})
+        status_code = response.get("status_code")
+        headers = response.get("headers", {})
+        body = response.get("body", {})
 
         if status_code == 201:
             upload_id = body.get("id")
@@ -187,19 +187,19 @@ class AsyncStravaUploader:
             logger.info(f"← Response for {fit_path.name}: HTTP {resp.status}")
 
             # Parse response and convert to normalized dict for handler
-            resp_obj: dict[str, Any] = {
+            response: dict[str, Any] = {
                 "status_code": resp.status,
                 "headers": resp.headers,
                 "body": await resp.json() if resp.status == 201 else {},
             }
 
-            if resp.status == 201 and resp_obj["body"]:
-                logger.debug(f"Upload response body for {fit_path.name}: {resp_obj['body']}")
+            if resp.status == 201 and response["body"]:
+                logger.debug(f"Upload response body for {fit_path.name}: {response['body']}")
 
             # Update rate limits from response headers
             self.limiter.update_limits(dict(resp.headers))
 
-            retry_needed = await self._handle_upload_response(resp_obj, fit_path)
+            retry_needed = await self._handle_upload_response(response, fit_path)
             if retry_needed:
                 self.upload_stats["retries"] += 1
                 logger.info(f"↻ Re-queuing {fit_path.name} for retry (rate limited)")
