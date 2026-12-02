@@ -9,19 +9,19 @@ migrates files sitting in a folder, it is not a live sync.
    `CLIENT_ID`/`CLIENT_SECRET`/`AUTH_CODE`/`FIT_FOLDER`).
 2. Pre-sweep (`cleaner.py`): every `.fit` in the folder root is parsed with
    fitparse; non-activity FITs (device logs, monitoring) and distance-less
-   "training" sessions move to `_junk`.
-3. Upload (`async_core.py`): a queue feeds `MAX_CONCURRENT` aiohttp workers.
-   Each file: rate-limiter permit -> OAuth token -> multipart POST to
-   `https://www.strava.com/api/v3/uploads`.
-4. Result handling: 201 -> the upload id goes to one central status poller
-   (`poller.py`) which polls `/uploads/{id}` until Strava reports
-   activity/duplicate/error; 409 -> duplicate, file deleted; 429 -> backoff
-   and re-queue; failure -> `_failed`; success/duplicate -> file deleted.
+   "training" sessions are deleted. Parse failures are kept.
+3. Upload (`uploader.py`): files are processed one at a time — Strava caps
+   uploads at 100 / 15 min regardless of client concurrency. Each file:
+   OAuth token -> multipart POST to `https://www.strava.com/api/v3/uploads`;
+   `429` -> sleep `Retry-After` and retry the same file; `409` -> duplicate,
+   file deleted.
+4. For accepted uploads, poll `GET /uploads/{id}` (capped backoff) until
+   Strava reports the outcome: success or duplicate -> local file deleted;
+   error -> file moved to `_failed`.
 5. A summary prints at the end. Everything is also in `strava_upload.log`.
 
 Auth: the `AUTH_CODE` is a one-time OAuth code. It is exchanged once; tokens
-then persist to `.strava_tokens.json` and refresh from then on. Throughput is
-bounded by Strava's quota (100 uploads / 15 min), not by `MAX_CONCURRENT`.
+then persist to `.strava_tokens.json` and refresh from then on.
 
 ## Layout
 
@@ -32,24 +32,21 @@ One responsibility per file; keep files small.
 - `strava_importer/exceptions.py` — `ConfigError`
 - `strava_importer/auth.py` — code exchange + token refresh (requests)
 - `strava_importer/token_store.py` — `TokenInfo`, `TokenStore`, `FileTokenStore`
-- `strava_importer/limiter.py` — 15-min/daily request windows, synced from
-  Strava `X-RateLimit-*` headers
-- `strava_importer/poller.py` — single background status-polling task
-- `strava_importer/cleaner.py` — pre-sweep junk filter
-- `strava_importer/async_core.py` — queue + workers + per-file outcome handling
+- `strava_importer/cleaner.py` — pre-sweep: delete non-activity FITs
+- `strava_importer/uploader.py` — sequential upload + status polling loop
 - `strava_importer/utils.py` — `configure_logging`, `parse_retry_after`
 - `archived_scripts/` — one-off dev/diagnostics; do not modify (its
   `oauth_catcher.py` is why `StravaAuth(token_file=...)` still exists)
 
 ## Contract — do not break
 
-- Env vars: `CLIENT_ID`, `CLIENT_SECRET`, `AUTH_CODE`, `FIT_FOLDER`,
-  `MAX_CONCURRENT` (default 5); `.env` auto-loaded.
-- Folder conventions inside `FIT_FOLDER`: `_junk` (non-activities),
-  `_failed` (failed uploads), `_processing`; uploaded/duplicate files are
-  deleted — this is a migration, not a copy.
+- Env vars: `CLIENT_ID`, `CLIENT_SECRET`, `AUTH_CODE`, `FIT_FOLDER`;
+  `.env` auto-loaded.
+- Folder conventions inside `FIT_FOLDER`: `_failed` (failed uploads);
+  junk and uploaded/duplicate files are deleted — this is a migration,
+  not a copy.
 - Log file: `strava_upload.log` (truncated each run).
-- Deps: requests, python-dotenv, fitparse, aiohttp, tqdm — add none casually.
+- Deps: requests, python-dotenv, fitparse, tqdm — add none casually.
 
 ## Verify before pushing
 
@@ -61,7 +58,7 @@ dummy battery below must stay green:
 .venv/bin/pyflakes main.py strava_importer/*.py
 # stop at missing creds
 env -u CLIENT_ID -u CLIENT_SECRET -u AUTH_CODE -u FIT_FOLDER .venv/bin/python main.py
-# stop at missing folder, then clean empty-folder exit 0
+# clean empty-folder run, exit 0
 CLIENT_ID=x CLIENT_SECRET=y AUTH_CODE=*** FIT_FOLDER=/empty .venv/bin/python main.py
 ```
 

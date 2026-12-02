@@ -1,9 +1,9 @@
 import logging
 
-from strava_importer.async_core import AsyncStravaUploader
-from strava_importer.cleaner import pre_sweep_move_junk
+from strava_importer.cleaner import delete_junk
 from strava_importer.config import AppConfig
 from strava_importer.exceptions import ConfigError
+from strava_importer.uploader import StravaUploader
 from strava_importer.utils import configure_logging
 
 
@@ -21,10 +21,10 @@ def main() -> None:
         return
 
     try:
-        pre_sweep_summary = pre_sweep_move_junk(config.fit_folder)
+        pre_sweep_summary = delete_junk(config.fit_folder)
         print("\n--- Pre-sweep Report ---")
         print(f"  Inspected: {pre_sweep_summary['inspected']}")
-        print(f"  Moved to _junk: {pre_sweep_summary['moved']}")
+        print(f"  Deleted junk files: {pre_sweep_summary['deleted']}")
         if pre_sweep_summary["errors"] > 0:
             print(f"  Errors: {pre_sweep_summary['errors']}")
         print("------------------------\n")
@@ -32,8 +32,8 @@ def main() -> None:
         logging.exception("Pre-sweep failed; continuing to upload existing files")
 
     try:
-        uploader = AsyncStravaUploader(config)
-        uploader.run(max_concurrent=config.max_concurrent)
+        uploader = StravaUploader(config)
+        uploader.run()
     except KeyboardInterrupt:
         print("\nStopped by user.")
     except Exception as e:

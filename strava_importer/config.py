@@ -17,14 +17,13 @@ from .exceptions import ConfigError
 
 @dataclass
 class AppConfig:
-    """Configuration loaded from CLIENT_ID, CLIENT_SECRET, AUTH_CODE,
-    FIT_FOLDER and optionally MAX_CONCURRENT."""
+    """Configuration loaded from CLIENT_ID, CLIENT_SECRET, AUTH_CODE and
+    FIT_FOLDER."""
     client_id: str
     client_secret: str
     auth_code: str
     fit_folder: Path
     token_file: Path | None = None
-    max_concurrent: int = 5
 
     @classmethod
     def from_env(cls) -> AppConfig:
@@ -51,5 +50,4 @@ class AppConfig:
             client_secret = env_values["client_secret"],
             auth_code=env_values["auth_code"],
             fit_folder=Path(env_values["fit_folder"]),
-            max_concurrent=int(getenv("MAX_CONCURRENT", "5")),
         )
