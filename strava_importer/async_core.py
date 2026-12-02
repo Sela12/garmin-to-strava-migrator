@@ -44,7 +44,6 @@ class AsyncStravaUploader:
         self.limiter = limiter or AsyncRateLimiter()
         self.history = history or UploadHistory()
         self.upload_stats: UploadStats = {"total": 0, "success": 0, "duplicate": 0, "failed": 0, "retries": 0}
-        # list of processed files for after-action report
         self.processed: list[ProcessedEntry] = []
         self._pbar: tqdm | None = None
         self._poller: UploadPoller | None = None
@@ -82,11 +81,7 @@ class AsyncStravaUploader:
         self.processed.append(entry)
 
     def _delete_file(self, fit_path: Path, ok_label: str, err_label: str = "") -> None:
-        """Delete a processed file; it may already be gone.
-
-        Debug log wording is kept byte-identical to the previous inline
-        blocks so existing log output does not drift.
-        """
+        """Delete a processed file; it may already be gone."""
         try:
             if fit_path.exists():
                 fit_path.unlink()
@@ -194,7 +189,7 @@ class AsyncStravaUploader:
             if retry_needed:
                 self.upload_stats["retries"] += 1
                 logger.info(f"↻ Re-queuing {fit_path.name} for retry (rate limited)")
-                await queue.put(fit_path)  # Re-add to the queue for retry
+                await queue.put(fit_path)
             else:
                 self._tick()
 
@@ -282,5 +277,4 @@ class AsyncStravaUploader:
             asyncio.run(self.run_async(max_concurrent=max_concurrent))
         except KeyboardInterrupt:
             print("\nUpload cancelled by user.")
-            # Print summary even when interrupted
             self._print_summary()

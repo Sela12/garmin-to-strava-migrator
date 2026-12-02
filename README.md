@@ -167,7 +167,6 @@ This section explains how the uploader works internally, for developers interest
 
 - **TokenStore abstraction**: Decouples token persistence from auth logic
   - `FileTokenStore`: Persists tokens to `.strava_tokens.json`
-  - `InMemoryTokenStore`: Keeps tokens in memory (testing)
   
 - **StravaAuth class**: Manages OAuth flow
   - `exchange_code()`: Exchanges auth code for access token

@@ -27,26 +27,11 @@ class StravaAuth:
         token_store: TokenStore | None = None,
         token_file: Path | None = None,
     ) -> None:
-        """Initialize the auth helper.
-
-        Parameters
-        ----------
-        client_id: str
-            Strava client id.
-        client_secret: str
-            Strava client secret.
-        auth_code: str
-            One-time authorization code.
-        token_store: TokenStore | None
-            TokenStore implementation for persistence (defaults to FileTokenStore).
-        token_file: Path | None
-            Path for FileTokenStore (backward compatibility). Ignored if token_store provided.
-        """
         self.client_id = client_id
         self.client_secret = client_secret
         self.auth_code = auth_code
 
-        # Backward compatibility: if no token_store provided, create FileTokenStore
+        # token_file is kept for archived_scripts/oauth_catcher.py
         if token_store is None:
             token_path = token_file if token_file else Path.home() / ".strava_tokens.json"
             token_store = FileTokenStore(token_path)
@@ -81,10 +66,8 @@ class StravaAuth:
     ) -> TokenInfo:
         """POST to the token endpoint and build a TokenInfo from the response.
 
-        ``exchange_code`` sends the payload as JSON while ``refresh`` sends it
-        as form data; everything else (timeout, error handling, token field
-        mapping) is shared here. ``fallback_refresh_token`` is used when the
-        response omits the ``refresh_token`` key entirely.
+        ``exchange_code`` sends JSON, ``refresh`` sends form data;
+        ``fallback_refresh_token`` covers responses omitting refresh_token.
         """
         if form_encoded:
             resp = requests.post(self.TOKEN_URL, data=payload, timeout=30)

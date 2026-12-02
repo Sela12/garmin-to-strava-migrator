@@ -17,23 +17,8 @@ from .exceptions import ConfigError
 
 @dataclass
 class AppConfig:
-    """Application configuration for the Strava uploader.
-
-    Attributes
-    ----------
-    client_id: str
-        Strava application client id.
-    client_secret: str
-        Strava application client secret.
-    auth_code: str
-        One-time OAuth authorization code (exchanged for tokens).
-    fit_folder: Path
-        Folder containing `.fit` files to import.
-    token_file: Path | None
-        Optional path to persist OAuth tokens (access/refresh).
-    max_concurrent: int
-        Maximum number of concurrent uploads used by the uploader.
-    """
+    """Configuration loaded from CLIENT_ID, CLIENT_SECRET, AUTH_CODE,
+    FIT_FOLDER and optionally MAX_CONCURRENT."""
     client_id: str
     client_secret: str
     auth_code: str
@@ -43,19 +28,8 @@ class AppConfig:
 
     @classmethod
     def from_env(cls) -> AppConfig:
-        """Build the configuration from environment variables (and `.env`).
-
-        Fields without a default are required and read from the environment
-        variable named after the field itself, uppercased
-        (client_id -> CLIENT_ID, etc.).
-
-        Raises
-        ------
-        ConfigError
-            If required credentials or ``FIT_FOLDER`` are missing.
-        ValueError
-            If ``MAX_CONCURRENT`` is set to a non-integer value.
-        """
+        """Build the config from env vars (and `.env`). Fields without a
+        default are required, read from the uppercased field name."""
         load_dotenv(encoding="utf-8")
 
         required_fields = [

@@ -1,8 +1,5 @@
-"""Abstract interfaces and concrete implementations for token storage.
-
-This module defines the TokenStore abstraction to allow swapping token persistence
-strategies (file, database, etc.) without changing uploader code.
-"""
+"""Token persistence: a TokenInfo model and file-backed storage behind the
+TokenStore interface used by :class:`StravaAuth`."""
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,11 +33,9 @@ class FileTokenStore(TokenStore):
     """Token storage backed by a JSON file."""
 
     def __init__(self, file_path: Path | str) -> None:
-        """Initialize with a file path for token storage."""
         self.file_path = Path(file_path)
 
     def load(self) -> TokenInfo | None:
-        """Load token from JSON file if it exists."""
         try:
             if not self.file_path.exists():
                 return None
@@ -58,7 +53,6 @@ class FileTokenStore(TokenStore):
             return None
 
     def save(self, token: TokenInfo) -> None:
-        """Persist token to JSON file."""
         try:
             payload = {
                 "access_token": token.access_token,

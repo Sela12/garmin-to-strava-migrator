@@ -1,11 +1,7 @@
-"""Centralized upload poller to reduce concurrent status checks.
+"""Centralized upload status poller.
 
-This module provides an UploadPoller which accepts upload IDs and associated
-fit file paths, polls the Strava upload status endpoint in a rate-limited
-fashion and invokes a provided callback with the final status.
-
-Keeping polling centralized reduces 429 storms caused by many workers
-polling the same endpoint concurrently.
+One background task polls the status endpoint for all uploads, avoiding the
+429 storms that per-worker polling would cause.
 """
 import asyncio
 import logging
