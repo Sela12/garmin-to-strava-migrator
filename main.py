@@ -1,35 +1,10 @@
 import logging
-from pathlib import Path
 
 from strava_importer.async_core import AsyncStravaUploader
 from strava_importer.cleaner import pre_sweep_move_junk
-from strava_importer.config import AppConfig, ConfigError
-
-
-def configure_logging(log_file: str = "strava_upload.log", level: int = logging.INFO, truncate: bool = True) -> None:
-    """Configure root logger to write to both console and file."""
-    log_path = Path(log_file)
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-
-    if truncate and log_path.exists():
-        log_path.write_text("", encoding="utf-8")
-
-    root = logging.getLogger()
-    root.setLevel(level)
-    for h in list(root.handlers):
-        root.removeHandler(h)
-
-    fmt = logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
-
-    fh = logging.FileHandler(log_file, encoding="utf-8")
-    fh.setFormatter(fmt)
-    fh.setLevel(level)
-
-    ch = logging.StreamHandler()
-    ch.setFormatter(fmt)
-    ch.setLevel(logging.WARNING)
-    root.addHandler(ch)
-    root.addHandler(fh)
+from strava_importer.config import AppConfig
+from strava_importer.exceptions import ConfigError
+from strava_importer.utils import configure_logging
 
 
 def main() -> None:

@@ -163,17 +163,18 @@ This section explains how the uploader works internally, for developers interest
 
 ### Core Components
 
-#### 1. **Authentication & Token Management** (`auth.py`)
+#### 1. **Authentication & Token Management** (`auth.py`, `token_store.py`)
 
 - **TokenStore abstraction**: Decouples token persistence from auth logic
   - `FileTokenStore`: Persists tokens to `.strava_tokens.json`
+  - `InMemoryTokenStore`: Keeps tokens in memory (testing)
   
 - **StravaAuth class**: Manages OAuth flow
   - `exchange_code()`: Exchanges auth code for access token
   - `refresh()`: Renews expired tokens using refresh token
   - `ensure_token()`: Always returns a valid token (refreshing if needed)
 
-#### 2. **Rate Limiting** (`async_core.py`)
+#### 2. **Rate Limiting** (`limiter.py`)
 
 The `AsyncRateLimiter` uses a **token bucket** pattern with smart backoff:
 
@@ -202,7 +203,7 @@ The uploader runs as an async task pipeline:
    - Creates a multipart form with `data_type=fit` and file content
    - POSTs to Strava's upload endpoint
 
-4. **Centralized status polling** (`async_core.py`, `UploadPoller`):
+4. **Centralized status polling** (`poller.py`):
    - Single background task polls upload status
    - Avoids creating hundreds of concurrent status requests
    - Respects rate limits and Retry-After headers
