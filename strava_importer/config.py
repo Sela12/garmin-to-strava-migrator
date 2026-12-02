@@ -1,8 +1,7 @@
-"""Single source of truth for application configuration.
+"""Single source of truth for application configuration and its errors.
 
-Holds the ``AppConfig`` dataclass, the environment loading (``.env`` via
-python-dotenv) and the validation rules that ``main.py`` applies before
-running the uploader.
+Holds the ``AppConfig`` dataclass, the ``ConfigError`` it raises and the
+environment loading (``.env`` via python-dotenv).
 """
 from __future__ import annotations
 
@@ -12,7 +11,9 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from .exceptions import ConfigError
+
+class ConfigError(ValueError):
+    """Raised when required environment configuration is missing."""
 
 
 @dataclass

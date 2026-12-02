@@ -1,18 +1,80 @@
 """OAuth token handling for the Strava API.
 
-Exchanges the one-time authorization code for tokens, refreshes them and
-optionally persists them via a :class:`TokenStore` so the auth code does
-not have to be re-exchanged on every run.
+Defines the token model, the :class:`TokenStore` abstraction (file-based
+implementation included) and :class:`StravaAuth`, which exchanges the
+one-time authorization code for tokens and refreshes them.
 """
+import json
 import logging
 import time
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
 from pathlib import Path
 
 import requests
 
-from .token_store import FileTokenStore, TokenInfo, TokenStore
-
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class TokenInfo:
+    """Container for access/refresh token information."""
+    access_token: str
+    refresh_token: str | None
+    expires_at: int
+
+
+class TokenStore(ABC):
+    """Abstract base class for token persistence strategies."""
+
+    @abstractmethod
+    def load(self) -> TokenInfo | None:
+        """Load and return stored token, or None if not found."""
+
+    @abstractmethod
+    def save(self, token: TokenInfo) -> None:
+        """Persist token to storage."""
+
+
+class FileTokenStore(TokenStore):
+    """Token storage backed by a JSON file."""
+
+    def __init__(self, file_path: Path | str) -> None:
+        """Initialize with a file path for token storage."""
+        self.file_path = Path(file_path)
+
+    def load(self) -> TokenInfo | None:
+        """Load token from JSON file if it exists."""
+        try:
+            if not self.file_path.exists():
+                return None
+            with open(self.file_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            token = TokenInfo(
+                access_token=data["access_token"],
+                refresh_token=data.get("refresh_token"),
+                expires_at=int(data.get("expires_at", 0)),
+            )
+            logger.debug("Loaded token from %s", self.file_path)
+            return token
+        except Exception:
+            logger.exception("Failed to load token from %s", self.file_path)
+            return None
+
+    def save(self, token: TokenInfo) -> None:
+        """Persist token to JSON file."""
+        try:
+            payload = {
+                "access_token": token.access_token,
+                "refresh_token": token.refresh_token,
+                "expires_at": token.expires_at,
+            }
+            self.file_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(self.file_path, "w", encoding="utf-8") as f:
+                json.dump(payload, f)
+            logger.debug("Saved token to %s", self.file_path)
+        except Exception:
+            logger.exception("Failed to save token to %s", self.file_path)
 
 
 class StravaAuth:
