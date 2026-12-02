@@ -99,7 +99,7 @@ def _inspect_fit(path_str: str) -> tuple[str, str, str]:
         return path_str, "error", str(e)
 
 
-def pre_sweep_move_junk(fit_folder: Path, workers: int | None = None) -> dict[str, Any]:
+def pre_sweep_move_junk(fit_folder: Path) -> dict[str, Any]:
     """Scan ``fit_folder`` and move non-activity files to a ``_junk`` subfolder.
 
     Files are inspected IN-PLACE to avoid race conditions from multiple
@@ -109,8 +109,6 @@ def pre_sweep_move_junk(fit_folder: Path, workers: int | None = None) -> dict[st
     ----------
     fit_folder: Path
         Path to the folder containing .fit files to inspect.
-    workers: Optional[int]
-        Unused (kept for backward compatibility).
 
     Returns
     -------
@@ -126,8 +124,6 @@ def pre_sweep_move_junk(fit_folder: Path, workers: int | None = None) -> dict[st
     junk_dir.mkdir(parents=True, exist_ok=True)
 
     fits_to_process: list[Path] = sorted(fit_folder.glob("*.fit")) + sorted(fit_folder.glob("*.FIT"))
-    # Only include files in the main directory (not in subdirs)
-    fits_to_process = [f for f in fits_to_process if f.exists() and f.parent == fit_folder]
 
     logger.info(f"Pre-sweep starting: {len(fits_to_process)} files to inspect")
 

@@ -7,11 +7,11 @@ fashion and invokes a provided callback with the final status.
 Keeping polling centralized reduces 429 storms caused by many workers
 polling the same endpoint concurrently.
 """
-from __future__ import annotations
-
 import asyncio
 import logging
-from typing import Callable, Awaitable, Optional, Tuple, Any
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import Any
 
 import aiohttp
 
@@ -21,15 +21,11 @@ from .utils import parse_retry_after
 
 logger = logging.getLogger(__name__)
 
+StatusCallback = Callable[[Path, dict[str, Any]], Awaitable[None]]
+
 
 class UploadPoller:
-    """Central poller for upload status checks.
-
-    enqueue(upload_id, fit_path, callback) -> None
-        - upload_id: int
-        - fit_path: Path
-        - callback: async callable accepting (fit_path, status_dict)
-    """
+    """Central poller for upload status checks."""
 
     def __init__(
         self,
@@ -45,10 +41,8 @@ class UploadPoller:
         self.status_url_template = status_url_template
         self.poll_interval = poll_interval
 
-        # fit_path and callback are intentionally loosely typed to support
-        # Path or str for fit_path and different callback signatures.
-        self._queue: asyncio.Queue[Tuple[int, object, Callable[[object, dict], Awaitable[Any]]]] = asyncio.Queue()
-        self._task: Optional[asyncio.Task] = None
+        self._queue: asyncio.Queue[tuple[int, Path, StatusCallback]] = asyncio.Queue()
+        self._task: asyncio.Task | None = None
         self._stopping = False
 
     def start(self) -> None:
@@ -66,16 +60,15 @@ class UploadPoller:
             except asyncio.CancelledError:
                 pass
 
-    async def enqueue(self, upload_id: int, fit_path: object, callback: Callable[[object, dict], Awaitable[Any]]):
+    async def enqueue(self, upload_id: int, fit_path: Path, callback: StatusCallback) -> None:
         await self._queue.put((upload_id, fit_path, callback))
 
     async def _run(self) -> None:
-        backoff_base = self.poll_interval
         try:
             while True:
                 upload_id, fit_path, callback = await self._queue.get()
                 try:
-                    await self._poll_and_handle(upload_id, fit_path, callback, backoff_base)
+                    await self._poll_and_handle(upload_id, fit_path, callback)
                 except Exception:
                     logger.exception("Error while polling upload %s", upload_id)
                     # If polling fails hard, call callback with a timed_out status
@@ -91,31 +84,28 @@ class UploadPoller:
         except asyncio.CancelledError:
             logger.debug("UploadPoller task cancelled")
 
-    async def _poll_and_handle(self, upload_id: int, fit_path: object, callback: Callable[[object, dict], Awaitable[Any]], backoff_base: float) -> None:
+    async def _poll_and_handle(self, upload_id: int, fit_path: Path, callback: StatusCallback) -> None:
         token = self.auth.ensure_token()
         headers = {"Authorization": f"Bearer {token}"}
 
         attempt = 0
-        backoff = backoff_base
+        backoff = self.poll_interval
         while True:
             attempt += 1
             try:
                 await self.limiter.acquire()
                 url = self.status_url_template.format(upload_id=upload_id)
                 async with self.session.get(url, headers=headers) as resp:
-                    # Convert headers to plain dict for update_limits
                     self.limiter.update_limits(dict(resp.headers))
                     if resp.status == 429:
-                        # Retry-After header, when present and numeric, is respected by the backoff
                         ra_val = parse_retry_after(resp.headers)
                         logger.warning("Poller: 429 for upload %s, Retry-After=%s", upload_id, resp.headers.get("Retry-After"))
                         await self.limiter.force_backoff(ra_val)
-                        # retry after backoff loop
                         continue
 
                     resp.raise_for_status()
                     data = await resp.json()
-                    # If activity is created or an error/duplicate occurred, call callback
+                    # Done when the activity is created or an error/duplicate occurred
                     status_text = data.get("status", "")
                     if data.get("activity_id") or "error" in data or "duplicate" in status_text:
                         await callback(fit_path, data)
@@ -124,6 +114,6 @@ class UploadPoller:
             except aiohttp.ClientError as e:
                 logger.warning("Poll attempt %d for %s failed: %s", attempt, upload_id, e)
 
-            # If we get here, wait and try again with incremental backoff (capped)
+            # Not final: wait and try again with incremental backoff (capped)
             await asyncio.sleep(backoff)
             backoff = min(backoff * 1.5, 10.0)

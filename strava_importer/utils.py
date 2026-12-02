@@ -3,8 +3,6 @@
 Contains the logging configuration helper used by `main.py` and the shared
 ``Retry-After`` header parsing used by every 429 handler.
 """
-from __future__ import annotations
-
 import logging
 from collections.abc import Mapping
 from pathlib import Path
@@ -16,8 +14,7 @@ def configure_logging(log_file: str = "strava_upload.log", level: int = logging.
     If `truncate` is True and the file exists, it will be truncated at startup.
     """
     log_path = Path(log_file)
-    if log_path.parent and not log_path.parent.exists():
-        log_path.parent.mkdir(parents=True, exist_ok=True)
+    log_path.parent.mkdir(parents=True, exist_ok=True)
 
     if truncate and log_path.exists():
         log_path.write_text("", encoding="utf-8")

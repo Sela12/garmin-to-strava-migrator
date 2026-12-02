@@ -1,10 +1,8 @@
 """Abstract interfaces and concrete implementations for token storage.
 
 This module defines the TokenStore abstraction to allow swapping token persistence
-strategies (file, database, in-memory, etc.) without changing uploader code.
+strategies (file, database, etc.) without changing uploader code.
 """
-from __future__ import annotations
-
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,12 +26,10 @@ class TokenStore(ABC):
     @abstractmethod
     def load(self) -> TokenInfo | None:
         """Load and return stored token, or None if not found."""
-        pass
 
     @abstractmethod
     def save(self, token: TokenInfo) -> None:
         """Persist token to storage."""
-        pass
 
 
 class FileTokenStore(TokenStore):
@@ -75,20 +71,3 @@ class FileTokenStore(TokenStore):
             logger.debug("Saved token to %s", self.file_path)
         except Exception:
             logger.exception("Failed to save token to %s", self.file_path)
-
-
-class InMemoryTokenStore(TokenStore):
-    """Token storage in memory (lost on process exit)."""
-
-    def __init__(self) -> None:
-        """Initialize in-memory store."""
-        self._token: TokenInfo | None = None
-
-    def load(self) -> TokenInfo | None:
-        """Return in-memory token if set."""
-        return self._token
-
-    def save(self, token: TokenInfo) -> None:
-        """Store token in memory."""
-        self._token = token
-        logger.debug("Stored token in memory")

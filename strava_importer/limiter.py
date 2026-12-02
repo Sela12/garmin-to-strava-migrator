@@ -113,10 +113,7 @@ class AsyncRateLimiter:
             base = (self.window_size / max(self.window_limit, 1))
             wait_time = max(1.0, min(base, 60.0))
         else:
-            try:
-                wait_time = float(retry_after)
-            except (TypeError, ValueError):
-                wait_time = 5.0
+            wait_time = float(retry_after)
 
         # clamp and add a bit of jitter
         wait_time = min(max(wait_time, 1.0), 300.0)

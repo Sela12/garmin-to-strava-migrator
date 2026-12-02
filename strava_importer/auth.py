@@ -138,9 +138,7 @@ class StravaAuth:
     def ensure_token(self) -> str:
         """Return a valid access token, exchanging or refreshing as needed."""
         if not self.token:
-            # Try to obtain token by exchanging code
             self.exchange_code()
-        # refresh if expiring soon
         if self.token and self.token.expires_at - int(time.time()) < 60:
             try:
                 self.refresh()
