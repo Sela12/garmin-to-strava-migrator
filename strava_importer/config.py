@@ -6,17 +6,13 @@ running the uploader.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, fields
+from dataclasses import MISSING, dataclass, fields
 from os import getenv
 from pathlib import Path
 
 from dotenv import load_dotenv
 
 from .exceptions import ConfigError
-
-# Dataclass fields whose value comes from an environment variable named
-# after the field itself, uppercased (client_id -> CLIENT_ID, etc.).
-ENV_FIELD_NAMES = ("client_id", "client_secret", "auth_code", "fit_folder")
 
 
 @dataclass
@@ -49,8 +45,9 @@ class AppConfig:
     def from_env(cls) -> AppConfig:
         """Build the configuration from environment variables (and `.env`).
 
-        Environment variable names are derived dynamically from the
-        dataclass field names (uppercased).
+        Fields without a default are required and read from the environment
+        variable named after the field itself, uppercased
+        (client_id -> CLIENT_ID, etc.).
 
         Raises
         ------
@@ -61,11 +58,12 @@ class AppConfig:
         """
         load_dotenv(encoding="utf-8")
 
-        env_values = {
-            field.name: getenv(field.name.upper())
+        required_fields = [
+            field.name
             for field in fields(cls)
-            if field.name in ENV_FIELD_NAMES
-        }
+            if field.default is MISSING and field.default_factory is MISSING
+        ]
+        env_values = {name: getenv(name.upper()) for name in required_fields}
 
         if not (env_values["client_id"] and env_values["client_secret"] and env_values["auth_code"]):
             raise ConfigError(

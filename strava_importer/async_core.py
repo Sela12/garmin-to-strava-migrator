@@ -56,7 +56,6 @@ class AsyncStravaUploader:
     async def _move_to_failed(self, fit_path: Path) -> None:
         """Move a failed upload to the _failed folder."""
         if not fit_path.exists():
-            # File already gone (system/antivirus moved it)
             return
 
         failed_dir = self.config.fit_folder / "_failed"
@@ -65,9 +64,6 @@ class AsyncStravaUploader:
             dest = failed_dir / fit_path.name
             fit_path.replace(dest)
             logger.debug(f"Moved failed file to {dest}")
-        except FileNotFoundError:
-            # File disappeared between check and move
-            pass
         except Exception:
             logger.debug(f"Could not move {fit_path} to _failed (likely already processed)")
 
@@ -85,7 +81,7 @@ class AsyncStravaUploader:
             entry["reason"] = reason
         self.processed.append(entry)
 
-    def _delete_quietly(self, fit_path: Path, ok_label: str, err_label: str = "") -> None:
+    def _delete_file(self, fit_path: Path, ok_label: str, err_label: str = "") -> None:
         """Delete a processed file; it may already be gone.
 
         Debug log wording is kept byte-identical to the previous inline
@@ -108,12 +104,12 @@ class AsyncStravaUploader:
             self.upload_stats["success"] += 1
             logger.info(f"✓ Upload successful: {fit_path.name} → activity_id={activity_id}, upload_id={upload_id}")
             self._record_result(fit_path, "created", upload_id, activity_id)
-            self._delete_quietly(fit_path, "uploaded")
+            self._delete_file(fit_path, "uploaded")
         elif "duplicate" in str(status).lower():
             self.upload_stats["duplicate"] += 1
             logger.info(f"⊗ Duplicate detected: {fit_path.name} (upload_id={upload_id})")
             self._record_result(fit_path, "duplicate", upload_id, activity_id)
-            self._delete_quietly(fit_path, "duplicate", "duplicate ")
+            self._delete_file(fit_path, "duplicate", "duplicate ")
         else:
             # Log all failure statuses to file only (not terminal)
             logger.info(f"✗ Upload failed: {fit_path.name} | Status: {status} | upload_id={upload_id}")
