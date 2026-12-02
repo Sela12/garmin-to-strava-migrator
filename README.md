@@ -154,7 +154,7 @@ This section explains how the uploader works internally, for developers interest
            ├─→ FitCleaner.run() (Pre-sweep)
            │   └─ Inspect FIT files, move junk to _junk/
            │
-           └─→ StravaUploader.run() (Upload)
+           └─→ AsyncStravaUploader.run() (Upload)
                └─ AsyncStravaUploader.run_async()
                   ├─ Worker pool (max_concurrent tasks)
                   ├─ AsyncRateLimiter (token bucket)

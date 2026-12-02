@@ -3,7 +3,7 @@ import logging
 import random
 import time
 from collections import deque
-from typing import Optional
+from collections.abc import Mapping
 
 logger = logging.getLogger(__name__)
 
@@ -26,13 +26,13 @@ class AsyncRateLimiter:
         self.window_requests = deque()
         self._lock = asyncio.Lock()
 
-    def _prune_window(self):
+    def _prune_window(self) -> None:
         """Remove requests from the window that are older than the window size."""
         now = time.time()
         while self.window_requests and self.window_requests[0] < now - self.window_size:
             self.window_requests.popleft()
 
-    async def acquire(self):
+    async def acquire(self) -> None:
         """Acquire a permit to make a request, waiting in short increments if needed."""
         # Use a loop with short sleeps so workers don't get blocked for very long
         while True:
@@ -73,7 +73,7 @@ class AsyncRateLimiter:
             logger.debug("RateLimiter waiting %.1fs before trying again", sleep_for)
             await asyncio.sleep(sleep_for)
 
-    def update_limits(self, headers: Optional[dict]):
+    def update_limits(self, headers: Mapping[str, str] | None) -> None:
         """Update rate limits based on Strava API response headers."""
         if not headers:
             return
@@ -101,7 +101,7 @@ class AsyncRateLimiter:
         except (ValueError, IndexError):
             logger.info("Could not parse Strava rate limit headers.")
 
-    async def force_backoff(self, retry_after: Optional[float] = None):
+    async def force_backoff(self, retry_after: float | None = None) -> None:
         """Force a backoff when a 429 is received.
 
         If `retry_after` is provided (seconds), respect it up to a cap. Otherwise use

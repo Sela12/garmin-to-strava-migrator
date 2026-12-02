@@ -15,7 +15,7 @@ This module depends on the ``fitparse`` package.
 """
 from pathlib import Path
 import logging
-from typing import Tuple, List, Dict, Any
+from typing import Any
 
 from fitparse import FitFile, FitParseError
 from tqdm import tqdm
@@ -24,7 +24,7 @@ from tqdm import tqdm
 logger = logging.getLogger(__name__)
 
 
-def _inspect_fit(path_str: str) -> Tuple[str, str, str]:
+def _inspect_fit(path_str: str) -> tuple[str, str, str]:
     """Inspect a single FIT file to determine whether it should be moved.
 
     This function is safe to run in a separate process (it takes a string
@@ -41,7 +41,7 @@ def _inspect_fit(path_str: str) -> Tuple[str, str, str]:
 
     Returns
     -------
-    Tuple[str, str, str]
+    tuple[str, str, str]
         See description above.
     """
     try:
@@ -99,7 +99,7 @@ def _inspect_fit(path_str: str) -> Tuple[str, str, str]:
         return path_str, "error", str(e)
 
 
-def pre_sweep_move_junk(fit_folder: Path, workers: int | None = None) -> Dict[str, Any]:
+def pre_sweep_move_junk(fit_folder: Path, workers: int | None = None) -> dict[str, Any]:
     """Scan ``fit_folder`` and move non-activity files to a ``_junk`` subfolder.
 
     Files are inspected IN-PLACE to avoid race conditions from multiple
@@ -125,7 +125,7 @@ def pre_sweep_move_junk(fit_folder: Path, workers: int | None = None) -> Dict[st
     junk_dir = fit_folder / "_junk"
     junk_dir.mkdir(parents=True, exist_ok=True)
 
-    fits_to_process: List[Path] = sorted(fit_folder.glob("*.fit")) + sorted(fit_folder.glob("*.FIT"))
+    fits_to_process: list[Path] = sorted(fit_folder.glob("*.fit")) + sorted(fit_folder.glob("*.FIT"))
     # Only include files in the main directory (not in subdirs)
     fits_to_process = [f for f in fits_to_process if f.exists() and f.parent == fit_folder]
 

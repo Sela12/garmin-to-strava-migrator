@@ -17,6 +17,7 @@ import aiohttp
 
 from .auth import StravaAuth
 from .limiter import AsyncRateLimiter
+from .utils import parse_retry_after
 
 logger = logging.getLogger(__name__)
 
@@ -105,15 +106,9 @@ class UploadPoller:
                     # Convert headers to plain dict for update_limits
                     self.limiter.update_limits(dict(resp.headers))
                     if resp.status == 429:
-                        ra = resp.headers.get("Retry-After")
-                        # Try to parse Retry-After as seconds when possible
-                        ra_val = None
-                        if ra:
-                            try:
-                                ra_val = float(ra)
-                            except Exception:
-                                ra_val = None
-                        logger.warning("Poller: 429 for upload %s, Retry-After=%s", upload_id, ra)
+                        # Retry-After header, when present and numeric, is respected by the backoff
+                        ra_val = parse_retry_after(resp.headers)
+                        logger.warning("Poller: 429 for upload %s, Retry-After=%s", upload_id, resp.headers.get("Retry-After"))
                         await self.limiter.force_backoff(ra_val)
                         # retry after backoff loop
                         continue
