@@ -153,8 +153,8 @@ This section explains how the uploader works internally, for developers interest
            │   └─ Parse FIT files, delete non-activities
            │
            └─→ StravaUploader.run() (Upload)
-                  ├─ POST /uploads (sleep + retry on 429)
-                  └─ poll GET /uploads/{id} until resolved
+                  ├─ wave of 25: POST /uploads (sleep + retry on 429)
+                  └─ poll GET /uploads/{id} until wave drains
 ```
 
 ### Core Components
@@ -169,13 +169,13 @@ This section explains how the uploader works internally, for developers interest
   - `refresh()`: Renews expired tokens using refresh token
   - `ensure_token()`: Always returns a valid token (refreshing if needed)
 
-#### 2. **Sequential Upload Loop** (`uploader.py`)
+#### 2. **Wave Uploader** (`uploader.py`)
 
-Files are uploaded one at a time — Strava's quota (100 uploads / 15 min) is the bottleneck, so concurrency adds no throughput:
+Files are uploaded in waves of 25 — POST a batch back-to-back, then poll that batch until it drains. This overlaps Strava's server-side processing with the next uploads while staying inside the quota (default 200 overall / 100 read requests per 15 min):
 
-1. **Per file**: POST a multipart form with `data_type=fit` to Strava's upload endpoint
-   - `201` → accepted; `409` → duplicate (file deleted); `429` → sleep `Retry-After` seconds and retry the same file
-2. **Status polling**: `GET /uploads/{id}` with capped backoff until Strava reports `activity_id`, duplicate, or error
+1. **Per file (POST phase)**: multipart form with `data_type=fit` to Strava's upload endpoint
+   - `201` → accepted, added to the wave; `409` → duplicate (file deleted); `429` → sleep `Retry-After` seconds and retry the same file
+2. **Poll phase**: `GET /uploads/{id}` once per upload every 2s until Strava reports `activity_id`, duplicate, or error (gives up after 40 attempts)
 3. **Outcome**: success/duplicate → local file deleted; failure → file moved to `_failed`
 
 #### 3. **Pre-sweep** (`cleaner.py`)
@@ -193,7 +193,7 @@ Non-activity FIT files (device logs, monitoring data) are parsed with fitparse a
 
 ### Why This Architecture?
 
-**Sequential Uploads**: Strava caps uploads at 100 per 15 minutes regardless of client concurrency, so uploading one file at a time and sleeping on 429 finishes in the same wall-clock time while keeping the code trivially readable.
+**Waves, Not Concurrency**: Strava's quota (default 200 overall / 100 read requests per 15 min) is the bottleneck, not the client. A wave of 25 POSTs followed by batch polling overlaps Strava's processing time with the next uploads — full practical throughput in straight-line code, no asyncio.
 
 **Token Persistence**: Tokens are refreshed automatically; once authorized, the script runs unattended. Tokens are persisted to `.strava_tokens.json` so re-running doesn't require re-authorization.
 
