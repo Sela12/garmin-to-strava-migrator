@@ -1,14 +1,19 @@
 import logging
+import sys
 
 from strava_importer.cleaner import delete_junk
 from strava_importer.config import AppConfig
 from strava_importer.exceptions import ConfigError
+from strava_importer.oauth_catcher import run_login
 from strava_importer.uploader import StravaUploader
 from strava_importer.utils import configure_logging
 
 
 def main() -> None:
     configure_logging("strava_upload.log", truncate=True)
+
+    if len(sys.argv) > 1 and sys.argv[1] == "login":
+        sys.exit(run_login())
 
     try:
         config = AppConfig.from_env()

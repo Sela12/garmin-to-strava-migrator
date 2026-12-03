@@ -41,8 +41,9 @@ One responsibility per file; keep files small.
 - `strava_importer/cleaner.py` — pre-sweep: delete non-activity FITs
 - `strava_importer/uploader.py` — sequential upload + status polling loop
 - `strava_importer/utils.py` — `configure_logging`, `parse_retry_after`
-- `scripts/oauth_catcher.py` — auth bootstrap: opens Strava consent,
-  catches the redirect, writes `AUTH_CODE` to `.env`, exchanges it
+- `strava_importer/oauth_catcher.py` — `OAuthCatcher` class: interactive
+  login (`python main.py login`) — consent page, local callback server,
+  writes `AUTH_CODE` to `.env`, exchanges it for tokens
   (its use of `StravaAuth(token_file=...)` is why that parameter exists)
 
 ## Contract — do not break

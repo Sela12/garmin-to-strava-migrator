@@ -31,7 +31,7 @@ class StravaAuth:
         self.client_secret = client_secret
         self.auth_code = auth_code
 
-        # token_file is kept for scripts/oauth_catcher.py
+        # token_file is used by the OAuthCatcher login flow
         if token_store is None:
             token_path = token_file if token_file else Path.home() / ".strava_tokens.json"
             token_store = FileTokenStore(token_path)

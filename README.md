@@ -51,13 +51,13 @@ This script uploads `.fit` files from any source to your Strava account. It work
 
     **Option A: Automated OAuth (Recommended)**
 
-    Use the included `oauth_catcher.py` script to automatically handle authorization:
+    Run the built-in login command to handle authorization automatically:
 
-    ```bash
-    python scripts/oauth_catcher.py
+    ```
+    python main.py login
     ```
 
-    This script will:
+    This will:
     1. Read your `CLIENT_ID` and `CLIENT_SECRET` from the `.env` file
     2. Start a local web server on `http://localhost:53682`
     3. Open your browser to Strava's authorization page
