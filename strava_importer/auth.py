@@ -8,8 +8,7 @@ import logging
 import time
 from pathlib import Path
 
-import requests
-
+from .client import StravaClient
 from .token_store import FileTokenStore, TokenInfo, TokenStore
 
 logger = logging.getLogger(__name__)
@@ -17,7 +16,6 @@ logger = logging.getLogger(__name__)
 
 class StravaAuth:
     """Handles exchanging the auth code and refreshing tokens."""
-    TOKEN_URL = "https://www.strava.com/oauth/token"
 
     def __init__(
         self,
@@ -38,6 +36,7 @@ class StravaAuth:
 
         self.token_store = token_store
         self.token: TokenInfo | None = None
+        self.client = StravaClient(timeout=30.0)
         self._load_from_store()
 
     def _load_from_store(self) -> None:
@@ -69,12 +68,10 @@ class StravaAuth:
         ``exchange_code`` sends JSON, ``refresh`` sends form data;
         ``fallback_refresh_token`` covers responses omitting refresh_token.
         """
-        if form_encoded:
-            resp = requests.post(self.TOKEN_URL, data=payload, timeout=30)
-        else:
-            resp = requests.post(self.TOKEN_URL, json=payload, timeout=30)
-        resp.raise_for_status()
-        data = resp.json()
+        response = self.client.post_token(payload, form_encoded=form_encoded)
+        if response.status >= 400 or not response.data:
+            raise RuntimeError(f"Token endpoint returned HTTP {response.status}: {response.data}")
+        data = response.data
         refresh_token = data["refresh_token"] if "refresh_token" in data else fallback_refresh_token
         return TokenInfo(
             access_token=data["access_token"],

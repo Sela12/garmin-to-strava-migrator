@@ -25,15 +25,16 @@ def delete_junk(fit_folder: Path) -> list[Path]:
     fits = sorted(fit_folder.glob("*.fit")) + sorted(fit_folder.glob("*.FIT"))
     logger.info(f"Pre-sweep starting: {len(fits)} files to inspect")
 
-    inspected = deleted = errors = 0
+    inspected = errors = deleted = 0
     kept: list[Path] = []
+    junk: list[Path] = []
     for fit_path in tqdm(fits, desc="Inspecting FIT files"):
         if not fit_path.exists():
             continue  # moved by system/antivirus mid-scan
 
         inspected += 1
         try:
-            junk = _is_junk(fit_path)
+            is_junk = _is_junk(fit_path)
         except FitParseError as e:
             logger.warning(f"Could not inspect {fit_path.name}: fitparse:{e}")
             errors += 1
@@ -45,11 +46,13 @@ def delete_junk(fit_folder: Path) -> list[Path]:
             kept.append(fit_path)
             continue
 
-        if not junk:
+        if is_junk:
+            junk.append(fit_path)
+        else:
             logger.debug(f"Keeping activity: {fit_path.name}")
             kept.append(fit_path)
-            continue
 
+    for fit_path in junk:
         try:
             fit_path.unlink()
             deleted += 1

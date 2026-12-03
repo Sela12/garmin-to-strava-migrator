@@ -57,11 +57,7 @@ class OAuthCatcher:
         try:
             auth.exchange_code()
         except Exception as e:
-            resp = getattr(e, "response", None)
-            if resp is not None:
-                print(f"Token exchange failed: {e} | status={resp.status_code} body={resp.text}")
-            else:
-                print(f"Token exchange failed: {e}")
+            print(f"Token exchange failed: {e}")
             return 1
 
         print(f"Login complete. Tokens saved to {self.token_file}; run `python main.py` to upload.")

@@ -38,9 +38,11 @@ One responsibility per file; keep files small.
 - `strava_importer/config.py` — `AppConfig` + env loading/validation; upload
   tuning (wave size, poll backoff, timeouts) are dataclass fields with defaults
 - `strava_importer/exceptions.py` — `ConfigError`
-- `strava_importer/auth.py` — code exchange + token refresh (requests)
-- `strava_importer/client.py` — `StravaClient`: ALL Strava API calls (URLs,
-  auth header, quota-header tracking); callers only decide policy
+- `strava_importer/auth.py` — code exchange + token refresh policy
+  (store, expiry, fallbacks); the HTTP goes through `client.post_token`
+- `strava_importer/client.py` — `StravaClient`: ALL Strava HTTP — API calls
+  and the OAuth token endpoint (URLs, auth header, quota-header tracking);
+  callers only decide policy
 - `strava_importer/token_store.py` — `TokenInfo`, `TokenStore`, `FileTokenStore`
 - `strava_importer/cleaner.py` — pre-sweep: delete non-activity FITs;
   returns the surviving sorted FIT list (the folder is globbed only once)

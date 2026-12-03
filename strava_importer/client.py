@@ -1,14 +1,17 @@
-"""Single place for all Strava API calls: URLs, auth header, timeout, JSON
-parsing, and the quota bookkeeping from X-RateLimit-* response headers.
-Callers decide policy (retry, backoff); this module only does the calls."""
+"""Single place for ALL Strava HTTP: API calls and the OAuth token endpoint.
+URLs, auth header, timeout, JSON parsing, and the quota bookkeeping from
+X-RateLimit-* response headers live here. Callers decide policy (retry,
+backoff, token storage); this module only does the calls."""
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import requests
 
-from .auth import StravaAuth
 from .utils import parse_quota, parse_retry_after
+
+if TYPE_CHECKING:
+    from .auth import StravaAuth
 
 
 @dataclass
@@ -21,8 +24,10 @@ class ApiResponse:
 
 class StravaClient:
     API_URL = "https://www.strava.com/api/v3"
+    TOKEN_URL = "https://www.strava.com/oauth/token"
 
-    def __init__(self, auth: StravaAuth, timeout: float) -> None:
+    def __init__(self, auth: "StravaAuth | None" = None, timeout: float = 30.0) -> None:
+        # auth is only needed for API calls; token-endpoint calls predate it.
         self.auth = auth
         self.timeout = timeout
         self.session = requests.Session()
@@ -50,7 +55,16 @@ class StravaClient:
         )
         return self._wrap(response)
 
+    def post_token(self, payload: dict[str, str], *, form_encoded: bool) -> ApiResponse:
+        """POST to the OAuth token endpoint (code exchange / refresh)."""
+        if form_encoded:
+            response = self.session.post(self.TOKEN_URL, data=payload, timeout=self.timeout)
+        else:
+            response = self.session.post(self.TOKEN_URL, json=payload, timeout=self.timeout)
+        return self._wrap(response)
+
     def _headers(self) -> dict[str, str]:
+        assert self.auth is not None, "API calls need an auth provider"
         return {"Authorization": f"Bearer {self.auth.ensure_token()}"}
 
     def _wrap(self, response: requests.Response) -> ApiResponse:
