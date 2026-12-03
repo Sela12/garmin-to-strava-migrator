@@ -1,22 +1,21 @@
-import time
+"""OAuth token handling for the Strava API.
+
+Exchanges the one-time authorization code for tokens, refreshes them and
+optionally persists them via a :class:`TokenStore` so the auth code does
+not have to be re-exchanged on every run.
+"""
 import logging
+import time
 from pathlib import Path
-from typing import Optional
 
-import requests
-
-from .token_store import TokenStore, FileTokenStore, TokenInfo
+from .client import StravaClient
+from .token_store import FileTokenStore, TokenInfo, TokenStore
 
 logger = logging.getLogger(__name__)
 
 
 class StravaAuth:
-    """Handles exchanging the auth code and refreshing tokens.
-
-    Optionally persists tokens via provided TokenStore to avoid
-    re-exchanging the auth code each run.
-    """
-    TOKEN_URL = "https://www.strava.com/oauth/token"
+    """Handles exchanging the auth code and refreshing tokens."""
 
     def __init__(
         self,
@@ -26,32 +25,18 @@ class StravaAuth:
         token_store: TokenStore | None = None,
         token_file: Path | None = None,
     ) -> None:
-        """Initialize the auth helper.
-
-        Parameters
-        ----------
-        client_id: str
-            Strava client id.
-        client_secret: str
-            Strava client secret.
-        auth_code: str
-            One-time authorization code.
-        token_store: TokenStore | None
-            TokenStore implementation for persistence (defaults to FileTokenStore).
-        token_file: Path | None
-            Path for FileTokenStore (backward compatibility). Ignored if token_store provided.
-        """
         self.client_id = client_id
         self.client_secret = client_secret
         self.auth_code = auth_code
-        
-        # Support backward compatibility: if no token_store provided, create FileTokenStore
+
+        # token_file is used by the OAuthCatcher login flow
         if token_store is None:
             token_path = token_file if token_file else Path.home() / ".strava_tokens.json"
             token_store = FileTokenStore(token_path)
-        
+
         self.token_store = token_store
         self.token: TokenInfo | None = None
+        self.client = StravaClient(timeout=30.0)
         self._load_from_store()
 
     def _load_from_store(self) -> None:
@@ -71,19 +56,40 @@ class StravaAuth:
         except Exception:
             logger.exception("Failed to save token to store")
 
-    def exchange_code(self) -> TokenInfo:
-        resp = requests.post(self.TOKEN_URL, json={
-            "client_id": self.client_id,
-            "client_secret": self.client_secret,
-            "code": self.auth_code,
-            "grant_type": "authorization_code",
-        }, timeout=30)
-        resp.raise_for_status()
-        data = resp.json()
-        token = TokenInfo(
+    def _post_token_request(
+        self,
+        payload: dict[str, str],
+        *,
+        form_encoded: bool,
+        fallback_refresh_token: str | None,
+    ) -> TokenInfo:
+        """POST to the token endpoint and build a TokenInfo from the response.
+
+        ``exchange_code`` sends JSON, ``refresh`` sends form data;
+        ``fallback_refresh_token`` covers responses omitting refresh_token.
+        """
+        response = self.client.post_token(payload, form_encoded=form_encoded)
+        if response.status >= 400 or not response.data:
+            raise RuntimeError(f"Token endpoint returned HTTP {response.status}: {response.data}")
+        data = response.data
+        refresh_token = data["refresh_token"] if "refresh_token" in data else fallback_refresh_token
+        return TokenInfo(
             access_token=data["access_token"],
-            refresh_token=data.get("refresh_token"),
+            refresh_token = refresh_token,
             expires_at=int(time.time()) + int(data.get("expires_in", 0)),
+        )
+
+    def exchange_code(self) -> TokenInfo:
+        """Exchange the one-time authorization code for a new token."""
+        token = self._post_token_request(
+            {
+                "client_id": self.client_id,
+                "client_secret": self.client_secret,
+                "code": self.auth_code,
+                "grant_type": "authorization_code",
+            },
+            form_encoded=False,
+            fallback_refresh_token=None,
         )
         self.token = token
         self._save_to_store()
@@ -91,20 +97,18 @@ class StravaAuth:
         return token
 
     def refresh(self) -> TokenInfo:
+        """Refresh the access token using the stored refresh token."""
         if not self.token or not self.token.refresh_token:
             raise RuntimeError("No refresh token available")
-        resp = requests.post(self.TOKEN_URL, data={
-            "client_id": self.client_id,
-            "client_secret": self.client_secret,
-            "grant_type": "refresh_token",
-            "refresh_token": self.token.refresh_token,
-        }, timeout=30)
-        resp.raise_for_status()
-        data = resp.json()
-        token = TokenInfo(
-            access_token=data["access_token"],
-            refresh_token=data.get("refresh_token", self.token.refresh_token),
-            expires_at=int(time.time()) + int(data.get("expires_in", 0)),
+        token = self._post_token_request(
+            {
+                "client_id": self.client_id,
+                "client_secret": self.client_secret,
+                "grant_type": "refresh_token",
+                "refresh_token": self.token.refresh_token,
+            },
+            form_encoded=True,
+            fallback_refresh_token=self.token.refresh_token,
         )
         self.token = token
         self._save_to_store()
@@ -112,10 +116,9 @@ class StravaAuth:
         return token
 
     def ensure_token(self) -> str:
+        """Return a valid access token, exchanging or refreshing as needed."""
         if not self.token:
-            # Try to obtain token by exchanging code
             self.exchange_code()
-        # refresh if expiring soon
         if self.token and self.token.expires_at - int(time.time()) < 60:
             try:
                 self.refresh()

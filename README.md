@@ -1,5 +1,3 @@
-Vibe coding project for now. Will write properly later. Terrible code at the moment, only wanted it to work for a start.
-
 # FIT File to Strava Uploader
 
 This script uploads `.fit` files from any source to your Strava account. It works with FIT files from Garmin, Wahoo, Polar, Suunto, or any other device that exports FIT format. The uploader is designed to be robust, handling rate limits, duplicates, and other potential issues.
@@ -9,7 +7,7 @@ This script uploads `.fit` files from any source to your Strava account. It work
 -   **Bulk Upload:** Uploads all `.fit` files from a directory.
 -   **Rate Limit Handling:** Automatically handles Strava's rate limits, backing off when required.
 -   **Duplicate Detection:** Skips files that have already been uploaded.
--   **Junk File Filtering:** Pre-scans and moves non-activity FIT files (like device logs) to a `_junk` folder to save API quota.
+-   **Junk File Filtering:** Pre-scans and deletes non-activity FIT files (like device logs) to save API quota.
 -   **Progress Bars:** Shows progress for both the pre-sweep and the upload process.
 -   **After-Action Reports:** Provides a summary of what was done after each step.
 -   **Error Handling:** Moves failed uploads to a `_failed` folder for manual inspection.
@@ -45,21 +43,19 @@ This script uploads `.fit` files from any source to your Strava account. It work
     CLIENT_SECRET=your_client_secret
     AUTH_CODE=
     FIT_FOLDER=/path/to/your/fit/files
-    MAX_CONCURRENT=5
     ```
-    - `MAX_CONCURRENT` controls how many files upload simultaneously (default: 5)
 
 5.  **Authorize the application:**
 
     **Option A: Automated OAuth (Recommended)**
 
-    Use the included `oauth_catcher.py` script to automatically handle authorization:
+    Run the built-in login command to handle authorization automatically:
 
-    ```bash
-    python archived_scripts/oauth_catcher.py
+    ```
+    python main.py login
     ```
 
-    This script will:
+    This will:
     1. Read your `CLIENT_ID` and `CLIENT_SECRET` from the `.env` file
     2. Start a local web server on `http://localhost:53682`
     3. Open your browser to Strava's authorization page
@@ -134,7 +130,7 @@ python main.py
 ```
 
 The script will:
-1.  Perform a pre-sweep to move junk files.
+1.  Perform a pre-sweep to delete junk files.
 2.  Upload the remaining FIT files to Strava.
 3.  Provide summary reports for both steps.
 
@@ -151,14 +147,12 @@ This section explains how the uploader works internally, for developers interest
 │  - Initialize logging           │
 └──────────┬──────────────────────┘
            │
-           ├─→ FitCleaner.run() (Pre-sweep)
-           │   └─ Inspect FIT files, move junk to _junk/
+           ├─→ delete_junk() (Pre-sweep)
+           │   └─ Parse FIT files, delete non-activities
            │
            └─→ StravaUploader.run() (Upload)
-               └─ AsyncStravaUploader.run_async()
-                  ├─ Worker pool (max_concurrent tasks)
-                  ├─ AsyncRateLimiter (token bucket)
-                  └─ UploadPoller (centralized status checking)
+                  ├─ wave of 100: POST /uploads (sleep + retry on 429)
+                  └─ poll GET /uploads/{id} with backoff until wave drains
 ```
 
 ### Core Components
@@ -167,72 +161,40 @@ This section explains how the uploader works internally, for developers interest
 
 - **TokenStore abstraction**: Decouples token persistence from auth logic
   - `FileTokenStore`: Persists tokens to `.strava_tokens.json`
-  - `InMemoryTokenStore`: Keeps tokens in memory (testing)
   
 - **StravaAuth class**: Manages OAuth flow
   - `exchange_code()`: Exchanges auth code for access token
   - `refresh()`: Renews expired tokens using refresh token
   - `ensure_token()`: Always returns a valid token (refreshing if needed)
 
-#### 2. **Rate Limiting** (`limiter.py`)
+#### 2. **Wave Uploader** (`uploader.py` + `client.py`)
 
-The `AsyncRateLimiter` uses a **token bucket** pattern with smart backoff:
+All Strava HTTP lives in `StravaClient` (`client.py`): URLs, auth header, timeouts, JSON parsing and reading the live quota budgets from the `X-RateLimit-*` headers. `StravaUploader` keeps the scheduling policy, tuned by `AppConfig` fields with defaults (`wave_size=100`, `poll_first_wait=20`, `poll_backoff_factor=1.5`, `poll_interval_cap=90`, `max_poll_attempts=40`, `request_timeout=60`).
 
-- **Cooperative short sleeps**: Instead of blocking a worker for 900 seconds, it sleeps in 5-second increments, allowing task cancellation
-- **Jittered exponential backoff**: When rate-limited (429 response), backoff time grows exponentially with random jitter to prevent thundering herd
-- **Retry-After header parsing**: Respects server hints when to retry
-- **Per-window limits**: Tracks requests within 15-minute windows and daily limits
+Files are uploaded in waves of 100 — POST a batch back-to-back, then poll the batch until it drains. Status GETs are the scarce quota (default 100 per 15 min / 1,000 per day; POSTs only draw on the 200 / 2,000 overall budget), so each upload is first checked ~20s after POST and then with growing backoff:
 
-#### 3. **Async Upload Pipeline** (`async_core.py`)
+1. **Per file (POST phase)**: multipart form with `data_type=fit` to Strava's upload endpoint
+   - `201` → accepted, added to the wave; `409` → duplicate (file deleted); `429` → sleep to the next 15-minute quota boundary and retry the same file (budgets tracked live from Strava's rate-limit headers)
+2. **Poll phase**: `GET /uploads/{id}` first ~20s after POST, then at growing intervals (x1.5, capped at 90s) until Strava reports `activity_id`, duplicate, or error (gives up after 40 attempts)
+3. **Outcome**: success/duplicate → local file deleted; failure → file moved to `_failed`
 
-The uploader runs as an async task pipeline:
+#### 3. **Pre-sweep** (`cleaner.py`)
 
-1. **Pre-upload preparation**:
-   - Scans `FIT_FOLDER` for `.fit` files (case-insensitive)
-   - Filters out files in special folders (`_junk`, `_failed`, `_processing`)
-   - Enqueues files to a shared `asyncio.Queue`
-
-2. **Worker pool**:
-   - Creates `MAX_CONCURRENT` worker tasks (default 5)
-   - Each worker pulls from the queue and calls `_upload_single()`
-   - If a 429 rate limit is hit, re-queues the file for retry
-
-3. **Per-file upload**:
-   - Acquires a permit from the rate limiter
-   - Reads the FIT file into memory (closes handle immediately)
-   - Creates a multipart form with `data_type=fit` and file content
-   - POSTs to Strava's upload endpoint
-
-4. **Centralized status polling** (`poller.py`):
-   - Single background task polls upload status
-   - Avoids creating hundreds of concurrent status requests
-   - Respects rate limits and Retry-After headers
-   - Processes results and moves files to appropriate folders
+Non-activity FIT files (device logs, monitoring data) are parsed with fitparse and deleted before uploading, saving API quota. Files that fail to parse are kept. `delete_junk()` prints the pre-sweep report and returns the surviving FIT paths (sorted) — the uploader uploads exactly that list, so the folder is globbed only once.
 
 #### 4. **File Organization**
 
-After processing, files are moved into one of four folders:
+- **`_failed/`**: Files that failed to upload; retained for manual inspection
+- **Root folder**: Successfully uploaded and duplicate files are deleted; junk files are deleted by the pre-sweep (this is a migration, not a copy)
 
-- **`_uploading/`**: Temporarily holds files during upload (atomic operations)
-- **`_junk/`**: Non-activity FIT files (device logs, firmware updates) filtered by pre-sweep
-- **`_failed/`**: Files that failed to upload; retain for manual inspection
-- **Root folder**: Successfully uploaded files are deleted (no local copy retained)
+#### 5. **Logging**
 
-#### 5. **Logging & Reporting**
-
-- **Log file**: `strava_upload.log` (truncated at startup, appends per-session)
-- **After-action report**: Two files timestamped and written to repo root:
-  - `after_action_report_YYYYMMDDTHHMMSSZ.json`: Full summary with stats and per-file details
-  - `after_action_report_YYYYMMDDTHHMMSSZ.csv`: Spreadsheet-friendly format with file, status, upload_id, activity_id, reason
+- **Log file**: `strava_upload.log` (truncated at startup) records every per-file outcome plus the run summaries.
 
 ### Why This Architecture?
 
-**Async/Concurrency**: Strava API requests are I/O-bound. Using `asyncio` allows many uploads to happen concurrently without threads.
-
-**Centralized Polling**: Checking 100 upload statuses concurrently would trigger rate limits. A single background poller respects limits while checking status for all uploads.
-
-**Rate Limiter Design**: Cooperative short sleeps allow task cancellation (useful for Ctrl+C) and prevent blocking workers when hit with 429.
+**Waves, Not Concurrency**: Strava's quota is the bottleneck, and its scarce currency is status GETs (100 per 15 min / 1,000 per day). Waves of 100 POSTs followed by backoff polling spend ~1–2 GETs per file instead of ~10 — roughly 5–10× more files per day in straight-line code, no asyncio.
 
 **Token Persistence**: Tokens are refreshed automatically; once authorized, the script runs unattended. Tokens are persisted to `.strava_tokens.json` so re-running doesn't require re-authorization.
 
-**Pre-sweep Cleaning**: Device exports often contain non-activity FIT files (device logs, firmware updates, monitoring data). The pre-sweep filters these out, saving API quota before attempting upload.
+**Pre-sweep Deletion**: Device exports often contain non-activity FIT files (device logs, firmware updates, monitoring data). The pre-sweep deletes them before they can waste upload quota.
