@@ -169,7 +169,9 @@ This section explains how the uploader works internally, for developers interest
   - `refresh()`: Renews expired tokens using refresh token
   - `ensure_token()`: Always returns a valid token (refreshing if needed)
 
-#### 2. **Wave Uploader** (`uploader.py`)
+#### 2. **Wave Uploader** (`uploader.py` + `client.py`)
+
+All Strava HTTP lives in `StravaClient` (`client.py`): URLs, auth header, timeouts, JSON parsing and reading the live quota budgets from the `X-RateLimit-*` headers. `StravaUploader` keeps the scheduling policy, tuned by `AppConfig` fields with defaults (`wave_size=100`, `poll_first_wait=20`, `poll_backoff_factor=1.5`, `poll_interval_cap=90`, `max_poll_attempts=40`, `request_timeout=60`).
 
 Files are uploaded in waves of 100 — POST a batch back-to-back, then poll the batch until it drains. Status GETs are the scarce quota (default 100 per 15 min / 1,000 per day; POSTs only draw on the 200 / 2,000 overall budget), so each upload is first checked ~20s after POST and then with growing backoff:
 
@@ -180,7 +182,7 @@ Files are uploaded in waves of 100 — POST a batch back-to-back, then poll the 
 
 #### 3. **Pre-sweep** (`cleaner.py`)
 
-Non-activity FIT files (device logs, monitoring data) are parsed with fitparse and deleted before uploading, saving API quota. Files that fail to parse are kept.
+Non-activity FIT files (device logs, monitoring data) are parsed with fitparse and deleted before uploading, saving API quota. Files that fail to parse are kept. `delete_junk()` prints the pre-sweep report and returns the surviving FIT paths (sorted) — the uploader uploads exactly that list, so the folder is globbed only once.
 
 #### 4. **File Organization**
 

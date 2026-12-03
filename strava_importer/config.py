@@ -24,6 +24,13 @@ class AppConfig:
     auth_code: str
     fit_folder: Path
     token_file: Path | None = None
+    # Upload tuning with defaults sized for Strava's default app tier.
+    request_timeout: float = 60.0
+    wave_size: int = 100  # POSTs claim the POST share of a 15-min window
+    poll_first_wait: float = 20.0  # first status check this long after POST
+    poll_backoff_factor: float = 1.5
+    poll_interval_cap: float = 90.0
+    max_poll_attempts: int = 40  # per upload before giving up
 
     @classmethod
     def from_env(cls) -> AppConfig:

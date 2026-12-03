@@ -26,19 +26,14 @@ def main() -> None:
         return
 
     try:
-        pre_sweep_summary = delete_junk(config.fit_folder)
-        print("\n--- Pre-sweep Report ---")
-        print(f"  Inspected: {pre_sweep_summary['inspected']}")
-        print(f"  Deleted junk files: {pre_sweep_summary['deleted']}")
-        if pre_sweep_summary["errors"] > 0:
-            print(f"  Errors: {pre_sweep_summary['errors']}")
-        print("------------------------\n")
+        files = delete_junk(config.fit_folder)
     except Exception:
         logging.exception("Pre-sweep failed; continuing to upload existing files")
+        files = None
 
     try:
         uploader = StravaUploader(config)
-        uploader.run()
+        uploader.run(files)
     except KeyboardInterrupt:
         print("\nStopped by user.")
     except Exception as e:

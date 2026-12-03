@@ -12,7 +12,8 @@ migrates files sitting in a folder, it is not a live sync.
    "training" sessions are deleted. Parse failures are kept.
 3. Upload (`uploader.py`) in waves of 100: files in a wave are POSTed
    back-to-back to `https://www.strava.com/api/v3/uploads` (Strava
-   processes them in parallel server-side); `429` -> sleep (Retry-After if
+   processes them in parallel server-side); every HTTP call goes through
+   `client.StravaClient`; `429` -> sleep (Retry-After if
    present, else to the next :00/:15/:30/:45 quota boundary) and retry the
    same file; `409` -> duplicate, file deleted. Quota budgets are tracked
    from the X-RateLimit-* / X-ReadRateLimit-* headers on every response;
@@ -34,12 +35,16 @@ then persist to `.strava_tokens.json` and refresh from then on.
 One responsibility per file; keep files small.
 
 - `main.py` — entrypoint: logging setup, config validation, pre-sweep, run
-- `strava_importer/config.py` — `AppConfig` + env loading/validation
+- `strava_importer/config.py` — `AppConfig` + env loading/validation; upload
+  tuning (wave size, poll backoff, timeouts) are dataclass fields with defaults
 - `strava_importer/exceptions.py` — `ConfigError`
 - `strava_importer/auth.py` — code exchange + token refresh (requests)
+- `strava_importer/client.py` — `StravaClient`: ALL Strava API calls (URLs,
+  auth header, quota-header tracking); callers only decide policy
 - `strava_importer/token_store.py` — `TokenInfo`, `TokenStore`, `FileTokenStore`
-- `strava_importer/cleaner.py` — pre-sweep: delete non-activity FITs
-- `strava_importer/uploader.py` — sequential upload + status polling loop
+- `strava_importer/cleaner.py` — pre-sweep: delete non-activity FITs;
+  returns the surviving sorted FIT list (the folder is globbed only once)
+- `strava_importer/uploader.py` — wave upload + status polling policy, tuned via config
 - `strava_importer/utils.py` — `configure_logging`, `parse_retry_after`
 - `strava_importer/oauth_catcher.py` — `OAuthCatcher` class: interactive
   login (`python main.py login`) — consent page, local callback server,
